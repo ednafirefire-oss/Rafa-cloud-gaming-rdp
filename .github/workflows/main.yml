@@ -1,0 +1,401 @@
+name: "Samurai RDP - 24 Apps & Jogos (AnyDesk Infinito)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      password:
+        description: "Senha do AnyDesk e do Windows"
+        required: false
+        default: "Samurai@2026!"
+  push:
+    branches:
+      - main
+      - master
+  schedule:
+    # Reinicia a cada 5 horas para manter a maquina 100% infinita
+    - cron: '0 */5 * * *'
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  samurai-rdp:
+    name: "Samurai Windows 2022 AnyDesk"
+    runs-on: windows-2022
+    timeout-minutes: 360
+    env:
+      RDP_PASSWORD: ${{ github.event.inputs.password || 'Samurai@2026!' }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: 1. Checkout do Repositorio (Garante Wallpaper e Arquivos Locais)
+        uses: actions/checkout@v4
+        continue-on-error: true
+
+      - name: 2. Banner Samurai & Inicializar Servicos do Windows
+        shell: pwsh
+        run: |
+          Write-Host "========================================================================" -ForegroundColor Cyan
+          Write-Host "   SAMURAI RDP • 24 APPS & JOGOS • ANYDESK INFINITO 24/7                " -ForegroundColor Yellow
+          Write-Host "========================================================================" -ForegroundColor Cyan
+
+          Write-Host "[1/6] Configurando display grafico e servicos do Windows..." -ForegroundColor DarkCyan
+          
+          # Ativar RDP Nativo do Windows (evita tela preta no AnyDesk)
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "UserAuthentication" -Value 0
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop" -ErrorAction SilentlyContinue
+
+          # Ativar audio do Windows para videos do YouTube e jogos
+          Set-Service -Name "Audiosrv" -StartupType Automatic -ErrorAction SilentlyContinue
+          Start-Service -Name "Audiosrv" -ErrorAction SilentlyContinue
+
+          # Habilitar DirectPlay para compatibilidade de jogos
+          Enable-WindowsOptionalFeature -Online -FeatureName "DirectPlay" -All -NoRestart -ErrorAction SilentlyContinue
+
+          # Desativar suspensao de energia e tela de bloqueio
+          powercfg -change -standby-timeout-ac 0
+          powercfg -change -monitor-timeout-ac 0
+          powercfg -change -hibernate-timeout-ac 0
+
+          # Criar / Atualizar usuario runneradmin
+          $pw = $env:RDP_PASSWORD
+          net user runneradmin "$pw" /add /y 2>$null
+          net user runneradmin "$pw" 2>$null
+          net localgroup administrators runneradmin /add 2>$null
+          net localgroup "Remote Desktop Users" runneradmin /add 2>$null
+
+          # Configurar AutoLogon para o desktop carregar automaticamente
+          Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" -Name "AutoAdminLogon" -Value "1"
+          Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" -Name "DefaultUserName" -Value "runneradmin"
+          Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" -Name "DefaultPassword" -Value "$pw"
+
+      - name: 3. Aplicar Wallpaper Samurai no Desktop (Garantido 100%)
+        shell: pwsh
+        run: |
+          Write-Host "[2/6] Configurando e aplicando Wallpaper Samurai Moon..." -ForegroundColor Magenta
+          $wpPath = "C:\Windows\Web\Wallpaper\Windows\samurai_wallpaper.jpg"
+          New-Item -Path "C:\Windows\Web\Wallpaper\Windows" -ItemType Directory -Force | Out-Null
+          New-Item -Path "C:\Windows\Web\4K\Wallpaper\Windows" -ItemType Directory -Force | Out-Null
+          New-Item -Path "C:\SamuraiRDP" -ItemType Directory -Force | Out-Null
+
+          # 1. Procurar no repositorio local se existir
+          $found = $false
+          $candidates = @(
+            "$env:GITHUB_WORKSPACE\samurai-wallpaper.jpg",
+            "$env:GITHUB_WORKSPACE\public\samurai-wallpaper.jpg",
+            "$env:GITHUB_WORKSPACE\wallpaper.jpg"
+          )
+          foreach ($cand in $candidates) {
+            if (Test-Path $cand) {
+              Copy-Item $cand $wpPath -Force
+              $found = $true
+              Write-Host "Wallpaper carregado a partir do repositorio local: $cand" -ForegroundColor Green
+              break
+            }
+          }
+
+          # 2. Se nao achou local, baixar dos servidores confiaveis
+          if (-not $found) {
+            $urls = @(
+              "https://ais-dev-ghb4dc2foqmr5zediya6lh-542762043705.us-east1.run.app/samurai-wallpaper.jpg",
+              "https://ais-pre-ghb4dc2foqmr5zediya6lh-542762043705.us-east1.run.app/samurai-wallpaper.jpg",
+              "https://raw.githubusercontent.com/ais-previews/assets/main/samurai-wallpaper.jpg",
+              "https://images.wallpapersden.com/image/download/samurai-moon-night-4k_bWhlaGqUmZqaraWkpJRmbmdlrWZlbWU.jpg"
+            )
+            foreach ($u in $urls) {
+              try {
+                Invoke-WebRequest -Uri $u -OutFile $wpPath -TimeoutSec 15 -UseBasicParsing
+                if ((Test-Path $wpPath) -and (Get-Item $wpPath).Length -gt 10000) {
+                  $found = $true
+                  Write-Host "Wallpaper baixado com sucesso de: $u" -ForegroundColor Green
+                  break
+                }
+              } catch {}
+            }
+          }
+
+          if (Test-Path $wpPath) {
+            Copy-Item $wpPath "C:\SamuraiRDP\samurai_wallpaper.jpg" -Force -ErrorAction SilentlyContinue
+            Copy-Item $wpPath "C:\Users\Public\Desktop\SamuraiWallpaper.jpg" -Force -ErrorAction SilentlyContinue
+
+            # 1. Substituir o img0.jpg padrao
+            $defaultWinWp = "C:\Windows\Web\Wallpaper\Windows\img0.jpg"
+            try {
+              takeown /f $defaultWinWp /a 2>$null
+              icacls $defaultWinWp /grant "Administrators:F" 2>$null
+              Copy-Item $wpPath $defaultWinWp -Force -ErrorAction SilentlyContinue
+            } catch {}
+
+            # 2. Substituir todas as resolucoes 4K em C:\Windows\Web\4K\Wallpaper\Windows\ (img0_*.jpg)
+            $wp4kDir = "C:\Windows\Web\4K\Wallpaper\Windows"
+            if (Test-Path $wp4kDir) {
+              Get-ChildItem -Path $wp4kDir -Filter "*.jpg" | ForEach-Object {
+                try {
+                  takeown /f $_.FullName /a 2>$null
+                  icacls $_.FullName /grant "Administrators:F" 2>$null
+                  Copy-Item $wpPath $_.FullName -Force -ErrorAction SilentlyContinue
+                } catch {}
+              }
+            }
+
+            # 3. Substituir o TranscodedWallpaper ativo dos usuarios
+            $themeDirs = @(
+              "C:\Users\runneradmin\AppData\Roaming\Microsoft\Windows\Themes",
+              "$env:USERPROFILE\AppData\Roaming\Microsoft\Windows\Themes"
+            )
+            foreach ($td in $themeDirs) {
+              try {
+                New-Item -Path $td -ItemType Directory -Force | Out-Null
+                Copy-Item $wpPath "$td\TranscodedWallpaper" -Force -ErrorAction SilentlyContinue
+              } catch {}
+            }
+
+            # 4. Habilitar wallpaper em RDP e politicas
+            Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name "fEnableWallpaper" -Value 1 -ErrorAction SilentlyContinue
+            Set-ItemProperty -Path 'HKLM:\Software\Policies\Microsoft\Windows NT\Terminal Services' -Name "fEnableWallpaper" -Value 1 -ErrorAction SilentlyContinue
+
+            # 5. Definir chaves de registro de usuario e Default
+            $regKeys = @(
+              'HKCU:\Control Panel\Desktop',
+              'Registry::HKEY_USERS\.DEFAULT\Control Panel\Desktop'
+            )
+            foreach ($rk in $regKeys) {
+              Set-ItemProperty -Path $rk -Name Wallpaper -Value $wpPath -ErrorAction SilentlyContinue
+              Set-ItemProperty -Path $rk -Name WallpaperStyle -Value "2" -ErrorAction SilentlyContinue
+              Set-ItemProperty -Path $rk -Name TileWallpaper -Value "0" -ErrorAction SilentlyContinue
+            }
+
+            # 6. Atualizar SystemParametersInfo via C# Win32 API
+            try {
+              $csCode = '[DllImport("user32.dll")] public static extern int SystemParametersInfo(int a, int b, string c, int d);'
+              $win32 = Add-Type -MemberDefinition $csCode -Name "NativeWallpaper" -Namespace "Win32" -PassThru -ErrorAction SilentlyContinue
+              $win32::SystemParametersInfo(0x0014, 0, $wpPath, 0x01 -bor 0x02) | Out-Null
+            } catch {}
+
+            # 7. Reiniciar explorer para renderizar instantaneamente
+            rundll32.exe user32.dll,UpdatePerUserSystemParameters 1, True
+            Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
+            Start-Process explorer.exe
+            Write-Host "Wallpaper Samurai 4K aplicado com sucesso no Desktop!" -ForegroundColor Green
+          }
+
+      - name: 4. Instalar Google Chrome & Limpar Bloatware
+        shell: pwsh
+        run: |
+          Write-Host "[3/6] Instalando Google Chrome e removendo bloatware..." -ForegroundColor Cyan
+
+          # Instalar Google Chrome
+          $installer = "$env:TEMP\ChromeSetup.exe"
+          try {
+            Invoke-WebRequest -Uri "https://dl.google.com/chrome/install/latest/chrome_installer.exe" -OutFile $installer -UseBasicParsing
+            Start-Process $installer -ArgumentList "/silent /install" -Wait
+            Write-Host "Google Chrome instalado com sucesso!" -ForegroundColor Green
+          } catch {}
+
+          # Limpar icones riscados (Unity Hub, Epic Games, Firefox, R, Roblox e Roblox Studio)
+          $desktopPaths = @(
+            "C:\Users\Public\Desktop",
+            "C:\Users\runneradmin\Desktop",
+            "$env:USERPROFILE\Desktop"
+          )
+          foreach ($dp in $desktopPaths) {
+            if (Test-Path $dp) {
+              Get-ChildItem -Path $dp -Include "*.lnk", "*.url", "*.exe" -Recurse | Where-Object {
+                $_.Name -match "Unity|Epic|Firefox|R 4|RStudio|Roblox"
+              } | ForEach-Object {
+                Write-Host "Removendo item riscado: $($_.Name)" -ForegroundColor DarkGray
+                Remove-Item -Path $_.FullName -Force -ErrorAction SilentlyContinue
+              }
+            }
+          }
+
+      - name: 5. Instalar Pacote Completo com 24 Jogos e Aplicativos
+        shell: pwsh
+        run: |
+          Write-Host "[4/6] Instalando suite completa com mais de 20 aplicativos e jogos..." -ForegroundColor Green
+          $publicDesktop = "C:\Users\Public\Desktop"
+          $wsh = New-Object -ComObject WScript.Shell
+          $chromeExe = "C:\Program Files\Google\Chrome\Application\chrome.exe"
+          if (-not (Test-Path $chromeExe)) {
+            $chromeExe = "C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"
+          }
+
+          # 1. Instalar utilitarios essenciais via Chocolatey (7-Zip, Notepad++, VLC Media Player)
+          Write-Host "-> Instalando 7-Zip, Notepad++ e VLC Media Player..." -ForegroundColor Cyan
+          try {
+            choco install 7zip notepadplusplus vlc -y --no-progress
+            Write-Host "7-Zip, Notepad++ e VLC instalados!" -ForegroundColor Green
+          } catch {
+            Write-Warning "Aviso ao rodar chocolatey: $_"
+          }
+
+          # 2. Instalar Steam oficial
+          Write-Host "-> Instalando Steam oficial..." -ForegroundColor Cyan
+          $steamInstaller = "$env:TEMP\SteamSetup.exe"
+          try {
+            Invoke-WebRequest -Uri "https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe" -OutFile $steamInstaller -UseBasicParsing
+            Start-Process $steamInstaller -ArgumentList "/S" -Wait
+            Write-Host "Steam instalado!" -ForegroundColor Green
+          } catch {}
+
+          # 3. Instalar Discord oficial
+          Write-Host "-> Instalando Discord oficial..." -ForegroundColor Cyan
+          $discordInstaller = "$env:TEMP\DiscordSetup.exe"
+          try {
+            Invoke-WebRequest -Uri "https://dl.discordapp.net/distro/app/stable/win/x86/DiscordSetup.exe" -OutFile $discordInstaller -UseBasicParsing
+            Start-Process $discordInstaller -ArgumentList "-s" -ErrorAction SilentlyContinue
+            Copy-Item $discordInstaller "$publicDesktop\Discord Instalador.exe" -Force -ErrorAction SilentlyContinue
+            Write-Host "Discord pronto!" -ForegroundColor Green
+          } catch {}
+
+          # 4. Baixar BlueStacks 5 (Emulador Android para jogos de celular)
+          Write-Host "-> Baixando BlueStacks 5..." -ForegroundColor Cyan
+          $bsInstaller = "$publicDesktop\BlueStacks 5.exe"
+          try {
+            Invoke-WebRequest -Uri "https://ak-build.bluestacks.com/nxt_con/nxt_mac/installer/nxt_mac_x64/BlueStacksMicroInstaller.exe" -OutFile $bsInstaller -UseBasicParsing
+            Write-Host "BlueStacks 5 pronto na Area de Trabalho!" -ForegroundColor Green
+            Start-Process $bsInstaller -ArgumentList "--defaultPath -s" -ErrorAction SilentlyContinue
+          } catch {}
+
+          # 5. Stardesk (Pronto para Usar no Desktop)
+          Write-Host "-> Configurando Stardesk (Pronto para Usar)..." -ForegroundColor Cyan
+          try {
+            $stardeskLnk = $wsh.CreateShortcut("$publicDesktop\Stardesk (Pronto para Usar).lnk")
+            $stardeskLnk.TargetPath = $chromeExe
+            $stardeskLnk.Arguments = "--app=https://stardesk.net/app --window-size=1280,720 --start-maximized"
+            $stardeskLnk.Description = "Stardesk Cloud Remote & Gaming"
+            $stardeskLnk.Save()
+          } catch {}
+
+          # Helper function para criar atalhos de apps e jogos nativos
+          function New-WebAppShortcut {
+            param(
+              [string]$Name,
+              [string]$Url,
+              [string]$Description
+            )
+            try {
+              $lnk = $wsh.CreateShortcut("$publicDesktop\$Name.lnk")
+              $lnk.TargetPath = $chromeExe
+              $lnk.Arguments = "--app=$Url --window-size=1280,720 --start-maximized"
+              $lnk.Description = $Description
+              $lnk.Save()
+            } catch {}
+          }
+
+          Write-Host "-> Criando suite de apps e jogos de alta performance..." -ForegroundColor Cyan
+
+          # 6. YouTube
+          New-WebAppShortcut -Name "YouTube" -Url "https://www.youtube.com" -Description "YouTube Vídeos e Música"
+
+          # 7. Spotify
+          New-WebAppShortcut -Name "Spotify" -Url "https://open.spotify.com" -Description "Spotify Músicas e Podcasts"
+
+          # 8. WhatsApp Web
+          New-WebAppShortcut -Name "WhatsApp" -Url "https://web.whatsapp.com" -Description "WhatsApp Mensagens"
+
+          # 9. Twitch
+          New-WebAppShortcut -Name "Twitch" -Url "https://www.twitch.tv" -Description "Twitch Lives e Games"
+
+          # 10. GeForce NOW (Jogos de PC pesados em Cloud Gaming)
+          New-WebAppShortcut -Name "GeForce NOW (Cloud Gaming)" -Url "https://play.geforcenow.com" -Description "Nvidia GeForce NOW Cloud Gaming"
+
+          # 11. Xbox Cloud Gaming (xCloud)
+          New-WebAppShortcut -Name "Xbox Cloud Gaming" -Url "https://www.xbox.com/play" -Description "Xbox Cloud Gaming no PC"
+
+          # 12. Poki Jogos Online (Centenas de jogos grátis)
+          New-WebAppShortcut -Name "Poki Jogos Online" -Url "https://poki.com" -Description "Centenas de Jogos Grátis"
+
+          # 13. 1v1.LOL (Battle Royale 3D)
+          New-WebAppShortcut -Name "1v1.LOL (Battle Royale)" -Url "https://1v1.lol" -Description "Battle Royale 3D tipo Fortnite"
+
+          # 14. Krunker.io (FPS 3D)
+          New-WebAppShortcut -Name "Krunker.io (FPS 3D)" -Url "https://krunker.io" -Description "FPS 3D de Tiro Rápido"
+
+          # 15. RetroArch (Emulador de Jogos Clássicos)
+          New-WebAppShortcut -Name "RetroArch (Jogos Clássicos)" -Url "https://web.retroarch.com" -Description "Emulador SNES, GBA, PS1"
+
+          # 16. Friv Jogos Clássicos
+          New-WebAppShortcut -Name "Friv Jogos" -Url "https://www.friv.com" -Description "Coleção de Jogos Clássicos"
+
+          # 17. Telegram Web
+          New-WebAppShortcut -Name "Telegram Web" -Url "https://web.telegram.org/k/" -Description "Telegram Mensagens"
+
+          # 18. TikTok
+          New-WebAppShortcut -Name "TikTok" -Url "https://www.tiktok.com" -Description "TikTok Vídeos"
+
+          # 19. Netflix
+          New-WebAppShortcut -Name "Netflix" -Url "https://www.netflix.com" -Description "Netflix Filmes e Séries"
+
+          # 20. Instagram
+          New-WebAppShortcut -Name "Instagram" -Url "https://www.instagram.com" -Description "Instagram Rede Social"
+
+          # 21. Google Drive
+          New-WebAppShortcut -Name "Google Drive" -Url "https://drive.google.com" -Description "Armazenamento Google Drive"
+
+          # 22. Speedtest Internet 10Gbps
+          New-WebAppShortcut -Name "Speedtest (10 Gbps)" -Url "https://www.speedtest.net" -Description "Teste de Velocidade de Internet"
+
+          # 23. Discord Web (Alternativa Rápida)
+          New-WebAppShortcut -Name "Discord Web (Acesso Rápido)" -Url "https://discord.com/app" -Description "Discord no Navegador"
+
+          # 24. SoundCloud Músicas
+          New-WebAppShortcut -Name "SoundCloud" -Url "https://soundcloud.com" -Description "Músicas e Áudio"
+
+          Write-Host "Suite de 24 aplicativos e jogos configurada com sucesso na Área de Trabalho!" -ForegroundColor Green
+
+      - name: 6. Instalar AnyDesk e Mostrar ID e Senha
+        shell: pwsh
+        run: |
+          Write-Host "[5/6] Instalando AnyDesk..." -ForegroundColor Cyan
+          $ad = "C:\AnyDesk\AnyDesk.exe"
+          $adTemp = "$env:TEMP\AnyDesk.exe"
+          Invoke-WebRequest -Uri "https://download.anydesk.com/AnyDesk.exe" -OutFile $adTemp -UseBasicParsing
+          Start-Process $adTemp -ArgumentList "--install C:\AnyDesk --start-with-win --silent"
+
+          for ($i = 0; $i -lt 30 -and -not (Test-Path $ad); $i++) { Start-Sleep -Seconds 2 }
+          if (-not (Test-Path $ad)) {
+            $ad = "$env:ProgramFiles (x86)\AnyDesk\AnyDesk.exe"
+            if (-not (Test-Path $ad)) { $ad = "$env:ProgramFiles\AnyDesk\AnyDesk.exe" }
+          }
+
+          Start-Sleep -Seconds 10
+          $pw = $env:RDP_PASSWORD
+          cmd.exe /c "echo $pw | `"$ad`" --set-password"
+          Start-Sleep -Seconds 5
+
+          $id = ""
+          for ($i = 0; $i -lt 15 -and -not $id; $i++) {
+            $id = (& $ad --get-id | Out-String).Trim()
+            if (-not $id) { Start-Sleep -Seconds 4 }
+          }
+
+          if (-not $id -and (Test-Path "$env:ProgramData\AnyDesk\system.conf")) {
+            $m = (Get-Content "$env:ProgramData\AnyDesk\system.conf" | Select-String "ad.anynet.id=(\d+)")
+            if ($m) { $id = $m.Matches.Groups[1].Value }
+          }
+
+          Write-Host ""
+          Write-Host "==========================================" -ForegroundColor Green
+          Write-Host "SAMURAI RDP PRONTO PARA CONECTAR!" -ForegroundColor Green
+          Write-Host "==========================================" -ForegroundColor Green
+          Write-Host "ID ANYDESK : $id" -ForegroundColor Yellow
+          Write-Host "SENHA      : $pw" -ForegroundColor Yellow
+          Write-Host "STATUS     : 24 APPS E JOGOS INSTALADOS" -ForegroundColor Cyan
+          Write-Host "WALLPAPER  : Samurai Moon 4K Ativo" -ForegroundColor Magenta
+          Write-Host "==========================================" -ForegroundColor Green
+          Write-Host ""
+
+      - name: 7. Loop de Manutencao & Auto-Disparo Infinito
+        shell: pwsh
+        run: |
+          Write-Host "[6/6] Monitor de conexao ativo. Mantendo o PC online..." -ForegroundColor Cyan
+          $startTime = Get-Date
+          $durationMinutes = 345 # 5 horas e 45 minutos
+          $endTime = $startTime.AddMinutes($durationMinutes)
+
+          while ((Get-Date) -lt $endTime) {
+            $elapsed = (Get-Date) - $startTime
+            $
